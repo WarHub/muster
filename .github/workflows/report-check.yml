@@ -45,6 +45,15 @@ on:
 permissions:
   contents: read
 
+env:
+  # The account this workflow's own reply is posted as. "Post reply" posts with github.token, whose
+  # comments are always authored by github-actions[bot]; the optional pr_token is only used to
+  # open the promotion PR and never posts the reply. Anyone can type the <!-- muster:report --> /
+  # <!-- muster:snapshot --> markers into a comment, so every lookup of the workflow's own reply
+  # ("Find previous reply", "Fetch comments and issue body") also requires this author.
+  # Keep it in step with the token "Post reply" uses.
+  MUSTER_REPLY_AUTHOR: "github-actions[bot]"
+
 jobs:
   evaluate:
     if: >
@@ -54,6 +63,9 @@ jobs:
     permissions:
       contents: read # check out the data repo
       issues: write # reply comment and labels
+      # issue_comment also fires for comments on pull requests and this job has no guard against
+      # them, so the same reply and labels can target a pull request conversation.
+      pull-requests: write
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -71,6 +83,9 @@ jobs:
         id: fc
         with:
           issue-number: ${{ github.event.issue.number }}
+          # Only the workflow's own reply counts; a comment by anyone else that carries the marker
+          # must not be treated as (and overwritten as) the sticky reply.
+          comment-author: ${{ env.MUSTER_REPLY_AUTHOR }}
           body-includes: "<!-- muster:report -->"
 
       - name: Save previous reply body
@@ -119,6 +134,9 @@ jobs:
       - name: Post reply
         uses: peter-evans/create-or-update-comment@v5.0.0
         with:
+          # The action's default, spelled out: this token decides the reply's author, which the
+          # lookups match on (MUSTER_REPLY_AUTHOR).
+          token: ${{ github.token }}
           comment-id: ${{ steps.fc.outputs.comment-id }}
           issue-number: ${{ github.event.issue.number }}
           body-path: reply.md
@@ -181,7 +199,12 @@ jobs:
           ISSUE: ${{ github.event.issue.number }}
         run: |
           mkdir -p .muster
-          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" --paginate > .muster/comments.json
+          # `muster promote` promotes the newest <!-- muster:snapshot --> block among the comments
+          # it is given, so it only gets the comments this workflow posted itself. The unfiltered
+          # list stays outside the workspace that is mounted into the container.
+          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" --paginate > "$RUNNER_TEMP/muster-comments-all.json"
+          jq -s --arg author "$MUSTER_REPLY_AUTHOR" '[.[][] | select(.user.login == $author)]' \
+            "$RUNNER_TEMP/muster-comments-all.json" > .muster/comments.json
           gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" -q .body > .muster/issue-body.md
 
       - name: Promote
