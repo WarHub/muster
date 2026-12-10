@@ -98,7 +98,9 @@ match.
 - **`/muster promote`** — **write-access gated**: the workflow checks the commenter's
   permission via the collaborators API (`admin`/`write`/`maintain` only) before doing
   anything; anyone else gets a polite refusal comment and the job fails closed. On success it:
-  1. re-reads the newest `<!-- muster:snapshot -->` block from the issue's own comments,
+  1. re-reads the newest `<!-- muster:snapshot -->` block from muster's own reply on the issue
+     (only comments authored by `github-actions[bot]` count — the same marker typed into
+     anyone else's comment is ignored, as it is for the sticky `<!-- muster:report -->` reply),
   2. re-evaluates it against current data with the governing engine,
   3. re-pins the spec's assertions to the engine's **current** (post-fix) values,
   4. opens a PR (`muster/promote-issue-<N>`) adding `tests/rosters/report-issue-<N>.yaml`
