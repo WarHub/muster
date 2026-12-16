@@ -5,7 +5,6 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/ci.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/create-github-app-token@v3.4.0'
         - 'actions/setup-dotnet@v6.1.0'
         - 'docker/login-action@v4.8.0'
     '.github/workflows/report-check.yml':
@@ -18,11 +17,6 @@ dependencies:
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
-    'actions/create-github-app-token@v3.4.0':
-        ref: 'v3.4.0'
-        commit: 'sha1-f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
-        owner_id: 44036562
-        repo_id: 642580244
     'actions/setup-dotnet@v6.1.0':
         ref: 'v6.1.0'
         commit: 'sha1-0f4a354dd5547a28c70b7853dbd95d5b67886e73'

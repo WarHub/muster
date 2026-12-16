@@ -16,21 +16,12 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      # battlescribe-spec (nested submodule) is a private repo: mint a
-      # WarHub bot GitHub App token for checkout, same pattern as
-      # WarHub/wham's CI. Requires the org-level WARHUB_BOT_APP_CLIENT_ID var and
-      # WARHUB_BOT_APP_PRIVATE_KEY secret to be visible to this repo.
-      - name: Generate GitHub App token
-        id: app-token
-        uses: actions/create-github-app-token@v3.4.0
-        with:
-          client-id: ${{ vars.WARHUB_BOT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.WARHUB_BOT_APP_PRIVATE_KEY }}
-          owner: WarHub
-          repositories: battlescribe-spec
+      # lib/wham and its nested lib/battlescribe-spec are public repositories, so the
+      # default token can clone them (as in WarHub/wham's CI since WarHub/wham#341).
+      # Do not reintroduce a GitHub App token here: Dependabot runs cannot read
+      # secrets, so the token step would fail every Dependabot PR's CI.
       - uses: actions/checkout@v7.0.1
         with:
-          token: ${{ steps.app-token.outputs.token }}
           submodules: recursive
           fetch-depth: 0 # full history: Nerdbank.GitVersioning in the wham submodule needs version height
           persist-credentials: false
@@ -48,17 +39,8 @@ jobs:
       contents: read
       packages: write # push the image to ghcr.io on main
     steps:
-      - name: Generate GitHub App token
-        id: app-token
-        uses: actions/create-github-app-token@v3.4.0
-        with:
-          client-id: ${{ vars.WARHUB_BOT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.WARHUB_BOT_APP_PRIVATE_KEY }}
-          owner: WarHub
-          repositories: battlescribe-spec
       - uses: actions/checkout@v7.0.1
         with:
-          token: ${{ steps.app-token.outputs.token }}
           submodules: recursive
           fetch-depth: 0 # full history: Nerdbank.GitVersioning in the wham submodule needs version height
           persist-credentials: false
