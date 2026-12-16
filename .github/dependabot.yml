@@ -1,6 +1,7 @@
 # Dependabot keeps the workflow actions (and their lockfile, .github/workflows/actions.lock), the
 # NuGet packages, the Docker base images, the .NET SDK pinned in global.json and the lib/wham
 # submodule current. Version updates wait 5 days after a release; security updates are immediate.
+# Groups take minor and patch updates only: each new major version gets its own pull request.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -12,6 +13,7 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: nuget
     directory: /
     schedule:
@@ -21,6 +23,7 @@ updates:
     groups:
       nuget:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: docker
     directory: /
     schedule:
@@ -30,6 +33,7 @@ updates:
     groups:
       docker:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: dotnet-sdk
     directory: /
     schedule:
@@ -39,6 +43,7 @@ updates:
     groups:
       dotnet-sdk:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: gitsubmodule
     directory: /
     schedule:
