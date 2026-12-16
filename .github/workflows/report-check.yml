@@ -36,10 +36,23 @@ on:
         description: Token used to open the promotion PR. Pass a PAT or GitHub App installation token so the PR triggers workflows; defaults to github.token (PR checks will NOT auto-run).
         required: false
 
+# Read-only by default; each job below requests exactly what it needs. Callers must still grant
+# the union (issues: write, contents: write, pull-requests: write) — see kit/callers/muster-report.yml.
+#
+# Callers trigger this on `issues` / `issue_comment`, i.e. with text written by anyone who can open
+# an issue. Event text and workflow inputs must only reach a shell through `env:`, never through
+# expression interpolation inside a `run:` script.
 permissions:
-  issues: write
-  contents: write
-  pull-requests: write
+  contents: read
+
+env:
+  # The account this workflow's own reply is posted as. "Post reply" posts with github.token, whose
+  # comments are always authored by github-actions[bot]; the optional pr_token is only used to
+  # open the promotion PR and never posts the reply. Anyone can type the <!-- muster:report --> /
+  # <!-- muster:snapshot --> markers into a comment, so every lookup of the workflow's own reply
+  # ("Find previous reply", "Fetch comments and issue body") also requires this author.
+  # Keep it in step with the token "Post reply" uses.
+  MUSTER_REPLY_AUTHOR: "github-actions[bot]"
 
 jobs:
   evaluate:
@@ -47,8 +60,16 @@ jobs:
       github.event_name == 'issues' ||
       (github.event_name == 'issue_comment' && contains(github.event.comment.body, '/muster check'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: read # check out the data repo
+      issues: write # reply comment and labels
+      # issue_comment also fires for comments on pull requests and this job has no guard against
+      # them, so the same reply and labels can target a pull request conversation.
+      pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Save issue body
         env:
@@ -58,10 +79,13 @@ jobs:
           printf '%s' "$BODY" > .muster/issue-body.md
 
       - name: Find previous reply
-        uses: peter-evans/find-comment@v3
+        uses: peter-evans/find-comment@v4.0.0
         id: fc
         with:
           issue-number: ${{ github.event.issue.number }}
+          # Only the workflow's own reply counts; a comment by anyone else that carries the marker
+          # must not be treated as (and overwritten as) the sticky reply.
+          comment-author: ${{ env.MUSTER_REPLY_AUTHOR }}
           body-includes: "<!-- muster:report -->"
 
       - name: Save previous reply body
@@ -79,13 +103,18 @@ jobs:
           printf '%s' "$PREV" > .muster/previous-reply.md
 
       - name: Evaluate report
+        env:
+          DATA_PATH: ${{ inputs.data-path }}
+          DATA_SOURCE: ${{ inputs.data-source }}
+          ENGINES: ${{ inputs.engines }}
+          GOVERNING: ${{ inputs.governing }}
         run: |
           docker run --rm \
             -v "$PWD:/workspace" -w /workspace \
             --entrypoint /entrypoint.sh \
             ghcr.io/warhub/muster:latest \
-            report "${{ inputs.data-path }}" ".muster/issue-body.md" \
-            "${{ inputs.data-source }}" "${{ inputs.engines }}" "${{ inputs.governing }}" . \
+            report "$DATA_PATH" ".muster/issue-body.md" \
+            "$DATA_SOURCE" "$ENGINES" "$GOVERNING" . \
             .muster/previous-reply.md
 
       - name: Notify reporter of harness error
@@ -97,13 +126,17 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
         run: |
-          gh issue comment "${{ github.event.issue.number }}" -R "$GITHUB_REPOSITORY" \
+          gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" \
             -b "⚠ The muster harness hit an internal error evaluating this report. Maintainers have been notified — no action needed from you."
 
       - name: Post reply
-        uses: peter-evans/create-or-update-comment@v4
+        uses: peter-evans/create-or-update-comment@v5.0.0
         with:
+          # The action's default, spelled out: this token decides the reply's author, which the
+          # lookups match on (MUSTER_REPLY_AUTHOR).
+          token: ${{ github.token }}
           comment-id: ${{ steps.fc.outputs.comment-id }}
           issue-number: ${{ github.event.issue.number }}
           body-path: reply.md
@@ -134,45 +167,68 @@ jobs:
   promote:
     if: github.event_name == 'issue_comment' && contains(github.event.comment.body, '/muster promote')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the muster/promote-issue-<N> branch
+      issues: write # refusal comment
+      pull-requests: write # open the promotion PR when no pr_token is passed
     steps:
       - name: Check commenter permission
         env:
           GH_TOKEN: ${{ github.token }}
+          COMMENTER: ${{ github.event.comment.user.login }}
+          ISSUE: ${{ github.event.issue.number }}
         run: |
-          perm=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/${{ github.event.comment.user.login }}/permission" -q .permission)
+          perm=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$COMMENTER/permission" -q .permission)
           case "$perm" in
             admin|write|maintain) ;;
             *)
-              gh issue comment "${{ github.event.issue.number }}" -R "$GITHUB_REPOSITORY" \
-                -b "Sorry @${{ github.event.comment.user.login }}, promotion needs write access."
+              gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" \
+                -b "Sorry @${COMMENTER}, promotion needs write access."
               exit 1
               ;;
           esac
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
+        with:
+          # Kept on purpose: the "Open PR" step pushes the promotion branch with these credentials.
+          persist-credentials: true
 
       - name: Fetch comments and issue body
         env:
           GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
         run: |
           mkdir -p .muster
-          gh api "repos/$GITHUB_REPOSITORY/issues/${{ github.event.issue.number }}/comments" --paginate > .muster/comments.json
-          gh api "repos/$GITHUB_REPOSITORY/issues/${{ github.event.issue.number }}" -q .body > .muster/issue-body.md
+          # `muster promote` promotes the newest <!-- muster:snapshot --> block among the comments
+          # it is given, so it only gets the comments this workflow posted itself. The unfiltered
+          # list stays outside the workspace that is mounted into the container.
+          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" --paginate > "$RUNNER_TEMP/muster-comments-all.json"
+          jq -s --arg author "$MUSTER_REPLY_AUTHOR" '[.[][] | select(.user.login == $author)]' \
+            "$RUNNER_TEMP/muster-comments-all.json" > .muster/comments.json
+          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" -q .body > .muster/issue-body.md
 
       - name: Promote
+        env:
+          DATA_PATH: ${{ inputs.data-path }}
+          DATA_SOURCE: ${{ inputs.data-source }}
+          ENGINES: ${{ inputs.engines }}
+          GOVERNING: ${{ inputs.governing }}
+          FIXTURES_OUT: ${{ inputs.fixtures-out }}
+          ISSUE: ${{ github.event.issue.number }}
         run: |
           docker run --rm \
             -v "$PWD:/workspace" -w /workspace \
             --entrypoint /entrypoint.sh \
             ghcr.io/warhub/muster:latest \
-            promote "${{ inputs.data-path }}" ".muster/issue-body.md" ".muster/comments.json" \
-            "${{ inputs.data-source }}" "${{ github.event.issue.number }}" "${{ inputs.fixtures-out }}" \
-            "${{ inputs.engines }}" "${{ inputs.governing }}"
+            promote "$DATA_PATH" ".muster/issue-body.md" ".muster/comments.json" \
+            "$DATA_SOURCE" "$ISSUE" "$FIXTURES_OUT" \
+            "$ENGINES" "$GOVERNING"
 
       - name: Open PR
         env:
           GH_TOKEN: ${{ secrets.pr_token || github.token }}
           ISSUE: ${{ github.event.issue.number }}
+          FIXTURES_OUT: ${{ inputs.fixtures-out }}
         run: |
           git config user.name "muster-bot"
           git config user.email "muster@users.noreply.github.com"
@@ -180,9 +236,9 @@ jobs:
           git checkout -b "$branch"
           # -f: some data repos gitignore their fixtures dir (tracked files stay tracked,
           # but the freshly promoted fixture is new and would be refused otherwise)
-          git add -f "${{ inputs.fixtures-out }}"
+          git add -f "$FIXTURES_OUT"
           git commit -m "test: promote issue #$ISSUE roster to golden fixture"
           git push origin "$branch"
           gh pr create -R "$GITHUB_REPOSITORY" --head "$branch" \
             --title "Promote issue #$ISSUE roster to golden fixture" \
-            --body "Promotes the reproducing roster from #$ISSUE to ${{ inputs.fixtures-out }}/. Review the pinned expected values — they were captured from the current (post-fix) engine evaluation. Closes #$ISSUE."
+            --body "Promotes the reproducing roster from #$ISSUE to ${FIXTURES_OUT}/. Review the pinned expected values — they were captured from the current (post-fix) engine evaluation. Closes #$ISSUE."
