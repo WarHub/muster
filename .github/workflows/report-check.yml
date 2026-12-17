@@ -20,7 +20,7 @@ on:
         default: "."
       data-source:
         type: string
-        description: dataSource URI matching the repo's fixtures (e.g. github:BSData/wh40k-11e)
+        description: dataSource URI matching the repo's fixtures (e.g. github:YourOrg/your-data-repo)
         required: true
       engines:
         type: string
