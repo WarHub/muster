@@ -34,7 +34,7 @@ set -euo pipefail
 #   data-path              Data repo root.
 #   issue-body-file        Path to a file containing the raw GitHub issue body text.
 #   data-source            dataSource URI the generated spec should target, e.g.
-#                          "github:BSData/wh40k-11e[@ref]" — also seeds the dataroot cache
+#                          "github:YourOrg/your-data-repo[@ref]" — also seeds the dataroot cache
 #                          layout (see build_dataroot_for_source below).
 #   engines                (optional, default "wham")
 #   governing              (optional, default "newrecruit battlescribe wham")
